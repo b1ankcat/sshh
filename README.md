@@ -19,6 +19,7 @@
   - TOTP 支持 Base32 密钥和 `otpauth://` URI，可设置位数、周期和算法（SHA1/SHA256/SHA512）
 - **自动化**
   - 连接断开后自动重连，指数退避，最长 60 秒
+  - 自动重连会重新完成 keyboard-interactive 认证并生成 TOTP；如果仍在同一个 TOTP 周期内，会等待下一个周期，避免复用验证码
   - SSH 心跳保活，及时发现半开连接
   - 程序启动时自动连接指定隧道
   - 开机自启（启动文件夹快捷方式，不写注册表）
@@ -116,6 +117,21 @@ dist\win-x64\SshTunnels.exe
 ```
 
 约 69 MB，包含 .NET 运行时和 WPF 依赖，目标机器不需要安装 .NET。发布使用 `PublishSingleFile`、`EnableCompressionInSingleFile`，未启用 trimming（WPF 不支持裁剪）。首次启动时 .NET 单文件宿主会把原生库解压到临时目录，这是单文件 WPF 应用的正常行为。
+
+### 体积与内存说明
+
+- 自包含 WPF 单文件的理论下限约 69 MB；`PublishTrimmed` 对 WPF/WinForms 不受支持，`InvariantGlobalization` 虽能显著降低内存，但会破坏 WPF 的 `XmlLanguage` 绑定（启动时报 `Cannot find non-neutral culture related to 'en-us'`），因此未启用。
+- 主窗口隐藏到托盘后会调用 `EmptyWorkingSet` 回收工作集，常驻物理内存会明显下降；私有提交内存仍由 .NET/WPF 运行时持有，重新打开窗口时按需换页。
+- 如果只需要更小的分发包，可以改用依赖 .NET Desktop Runtime 的框架依赖发布，但不再满足“单文件自包含”的要求。
+
+## 自动发布
+
+`.github/workflows/release.yml` 在 push 或手动触发时构建并发布 Release：
+
+- Release 标签和标题：`YYYYMMDD`（按 UTC+8 计算日期）；
+- 附件文件名：`sshh-YYYYMMDD.exe`；
+- 同一天的多次 push 会更新同一个 Release 的附件和标题，不会重复创建同名 Release；
+- 工作流先运行全部单元测试，再发布 `win-x64` 自包含单文件。
 
 ## 项目结构
 

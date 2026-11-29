@@ -52,6 +52,7 @@ public sealed class TunnelRuntime : IDisposable
     private string _statusText = "未连接";
     private string _lastError = "";
     private DateTimeOffset? _connectedAt;
+    private string? _lastTotpCode;
 
     public TunnelRuntime(TunnelConfig config, KnownHostsStore knownHosts, AppSettings settings)
     {
@@ -218,6 +219,9 @@ public sealed class TunnelRuntime : IDisposable
                     break;
                 }
 
+                // 自动重连时避免复用刚刚用过的 TOTP 验证码；部分服务器会拒绝重放。
+                await WaitForFreshTotpWindowAsync(ct).ConfigureAwait(false);
+
                 SshClient? client = null;
                 ForwardedPort? port = null;
 
@@ -372,6 +376,39 @@ public sealed class TunnelRuntime : IDisposable
             RaiseStateChanged();
             Log.Info($"[{Config.Name}] 隧道已停止（{currentState.ToLabel()}）。");
         }
+    }
+
+    private async Task WaitForFreshTotpWindowAsync(CancellationToken ct)
+    {
+        if (!Config.HasTotp || string.IsNullOrEmpty(_lastTotpCode))
+        {
+            return;
+        }
+
+        if (!TotpService.TryParseSecret(Config.TotpSecret, out var settings, out _))
+        {
+            return;
+        }
+
+        var currentCode = TotpService.GenerateCode(settings);
+        if (!string.Equals(currentCode, _lastTotpCode, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var waitSeconds = TotpService.RemainingSeconds(settings);
+        if (waitSeconds <= 0 || waitSeconds > settings.PeriodSeconds)
+        {
+            waitSeconds = settings.PeriodSeconds;
+        }
+
+        SetState(
+            TunnelState.Reconnecting,
+            $"等待新的 TOTP 验证码（{waitSeconds} 秒）…");
+        Log.Info($"[{Config.Name}] 自动重连需要使用新的 TOTP 验证码，等待 {waitSeconds} 秒进入下一周期。");
+
+        // 多等 1 秒，避开周期边界。
+        await Task.Delay(TimeSpan.FromSeconds(waitSeconds + 1), ct).ConfigureAwait(false);
     }
 
     private async Task WaitForDisconnectAsync(SshClient client, CancellationToken ct)
@@ -531,6 +568,7 @@ public sealed class TunnelRuntime : IDisposable
         }
 
         var code = TotpService.GenerateCode(settings);
+        _lastTotpCode = code;
         Log.Info($"[{Config.Name}] 已生成 TOTP 验证码（剩余 {TotpService.RemainingSeconds(settings)} 秒）。");
         return code;
     }

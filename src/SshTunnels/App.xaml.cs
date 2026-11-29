@@ -43,7 +43,8 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            MessageBox.Show("程序启动失败：\n" + ex.Message, "SSH 隧道管理器",
+            Log.Error("程序启动失败：" + ex);
+            MessageBox.Show("程序启动失败：\n" + ex.GetBaseException().Message, "SSH 隧道管理器",
                 MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }
@@ -113,6 +114,11 @@ public partial class App : Application
         if (!quiet)
         {
             _mainWindow.Show();
+        }
+        else
+        {
+            // 开机自启/后台启动时窗口从未显示过，同样回收初始工作集。
+            MemoryTrimService.TrimAfterHide(() => _mainWindow?.IsTrayHidden == true);
         }
 
         Dispatcher.BeginInvoke(new Action(() =>

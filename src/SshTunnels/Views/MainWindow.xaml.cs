@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Threading;
+using SshTunnels.Services;
 using SshTunnels.ViewModels;
 
 namespace SshTunnels.Views;
@@ -77,6 +78,7 @@ public partial class MainWindow : Window
         if (_viewModel.Settings.MinimizeToTrayOnClose)
         {
             Hide();
+            MemoryTrimService.TrimAfterHide(() => IsTrayHidden);
             ShowTrayHint();
         }
         else if (Application.Current is App app)
@@ -90,6 +92,7 @@ public partial class MainWindow : Window
         if (WindowState == WindowState.Minimized && _viewModel.Settings.MinimizeToTrayOnMinimize)
         {
             Hide();
+            MemoryTrimService.TrimAfterHide(() => IsTrayHidden);
             ShowTrayHint();
         }
     }
