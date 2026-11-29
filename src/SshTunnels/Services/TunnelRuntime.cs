@@ -437,12 +437,16 @@ public sealed class TunnelRuntime : IDisposable
 
         if (Config.UsesPassword)
         {
-            if (!string.IsNullOrEmpty(Config.Password))
+            if (Config.HasTotp)
+            {
+                // 仅使用 keyboard-interactive，避免服务器同时看到 password 与
+                // keyboard-interactive 两种认证方式后在认证成功时立即断开。
+                methods.Add(CreateKeyboardInteractive());
+            }
+            else if (!string.IsNullOrEmpty(Config.Password))
             {
                 methods.Add(new PasswordAuthenticationMethod(Config.Username, Config.Password));
             }
-
-            methods.Add(CreateKeyboardInteractive());
         }
         else
         {
@@ -625,6 +629,16 @@ public sealed class TunnelRuntime : IDisposable
         }
 
         Log.Warn($"[{Config.Name}] SSH 会话错误：{e.Exception.Message}");
+
+        if (e.Exception is SshConnectionException connectionException)
+        {
+            Log.Warn($"[{Config.Name}] SSH 断开原因：{connectionException.DisconnectReason}");
+        }
+
+        if (e.Exception.InnerException is not null)
+        {
+            Log.Warn($"[{Config.Name}] SSH 底层异常：{e.Exception.InnerException.GetType().Name}: {e.Exception.InnerException.Message}");
+        }
     }
 
     private ForwardedPort CreateForwardedPort()
