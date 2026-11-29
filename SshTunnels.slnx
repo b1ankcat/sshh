@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SshTunnels/SshTunnels.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SshTunnels.Tests/SshTunnels.Tests.csproj" />
+  </Folder>
+</Solution>

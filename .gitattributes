@@ -1,0 +1,15 @@
+# Normalize text files on commit, while keeping platform-specific line endings
+# where they matter.
+* text=auto
+
+*.sh text eol=lf
+*.py text eol=lf
+*.ps1 text eol=crlf
+*.slnx text eol=crlf
+
+*.ico binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary

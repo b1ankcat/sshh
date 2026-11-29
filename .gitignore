@@ -1,0 +1,127 @@
+# ---------------------------------------------------------------------------
+# Build output and publish artifacts
+# ---------------------------------------------------------------------------
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Ww][Ii][Nn]32/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+artifacts/
+dist/
+publish/
+*.publishproj
+*.nupkg
+*.snupkg
+
+# ---------------------------------------------------------------------------
+# Published binaries (build from source instead of committing them)
+# ---------------------------------------------------------------------------
+*.exe
+*.dll
+*.pdb
+*.msi
+*.msix
+*.appx
+*.appxbundle
+*.msixbundle
+*.cab
+*.zip
+*.7z
+*.rar
+
+# ---------------------------------------------------------------------------
+# Visual Studio / MSBuild
+# ---------------------------------------------------------------------------
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.rsuser
+*.cache
+*.pidb
+*.svclog
+*.psess
+*.ncb
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.opendb
+ipch/
+*.ipch
+*.tlog
+*.log
+
+# ---------------------------------------------------------------------------
+# Tests and coverage
+# ---------------------------------------------------------------------------
+TestResults/
+[Tt]est[Rr]esult*/
+*.trx
+*.coverage
+*.coveragexml
+coverage/
+coverage.*
+*.opencover.xml
+BenchmarkDotNet.Artifacts/
+
+# ---------------------------------------------------------------------------
+# IDEs and editors
+# ---------------------------------------------------------------------------
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+*.code-workspace
+
+# ---------------------------------------------------------------------------
+# Operating system files
+# ---------------------------------------------------------------------------
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# ---------------------------------------------------------------------------
+# Local application data, credentials and private keys
+# ---------------------------------------------------------------------------
+config.json
+config.json.bak
+config.broken-*.json
+known_hosts.json
+secrets.json
+*.secrets.json
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.key
+*.pem
+*.ppk
+*.kdbx
+id_rsa*
+id_ed25519*
+*.lnk
+
+# ---------------------------------------------------------------------------
+# Local tooling, caches and temporary files
+# ---------------------------------------------------------------------------
+.nuget/
+packages/
+*.tmp
+*.temp
+*.swp
+*~
+*.dmp
+*.mdmp
