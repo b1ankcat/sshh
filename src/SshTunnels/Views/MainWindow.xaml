@@ -346,7 +346,9 @@
 
                                             <TextBlock Text="TOTP 密钥 / otpauth:// 链接" Style="{StaticResource FieldLabel}"
                                                        Margin="0,12,0,5" />
-                                            <TextBox Text="{Binding TotpSecret, UpdateSourceTrigger=PropertyChanged}" />
+                                            <PasswordBox helpers:PasswordBoxHelper.BoundPassword="{Binding TotpSecret, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                            <TextBlock Text="密钥已遮蔽，不能查看；可直接输入新密钥覆盖。" Style="{StaticResource HintText}"
+                                                       Margin="0,6,0,0" />
 
                                             <Grid Margin="0,12,0,0">
                                                 <Grid.ColumnDefinitions>

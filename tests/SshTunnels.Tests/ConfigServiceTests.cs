@@ -78,6 +78,82 @@ public sealed class ConfigServiceTests : IDisposable
     }
 
     [Fact]
+    public void Load_RejectsLegacyPlaintextSecrets_AndClearsThemFromDisk()
+    {
+        Directory.CreateDirectory(_directory);
+        var legacyJson = LegacyConfigJson();
+        var path = Path.Combine(_directory, "config.json");
+        File.WriteAllText(path, legacyJson);
+        File.WriteAllText(path + ".bak", legacyJson);
+        File.WriteAllText(Path.Combine(_directory, "config.broken-20260101-000000.json"), legacyJson);
+
+        var service = new ConfigService(_directory);
+        var loaded = service.Load();
+
+        var tunnel = Assert.Single(loaded.Tunnels);
+        Assert.Empty(tunnel.Password);
+        Assert.Empty(tunnel.TotpSecret);
+
+        var migrated = File.ReadAllText(service.ConfigPath);
+        Assert.DoesNotContain("LegacyPass!", migrated);
+        Assert.DoesNotContain("JBSWY3DPEHPK3PXP", migrated);
+        Assert.False(File.Exists(path + ".bak"));
+        Assert.Empty(Directory.GetFiles(_directory, "config.broken-*.json"));
+        Assert.False(File.Exists(path + ".tmp"));
+    }
+
+    [Fact]
+    public void Save_WithLegacyPlaintextPreviousConfig_DoesNotKeepPlaintextBackup()
+    {
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "config.json");
+        File.WriteAllText(path, LegacyConfigJson());
+
+        var service = new ConfigService(_directory);
+        var config = new AppConfig();
+        config.Tunnels.Add(TunnelConfig.CreateDefault("新配置"));
+
+        Assert.True(service.Save(config), service.LastError);
+        Assert.False(File.Exists(path + ".bak"));
+        Assert.DoesNotContain("LegacyPass!", File.ReadAllText(service.ConfigPath));
+    }
+
+    private static string LegacyConfigJson() =>
+        """
+        {
+          "version": 1,
+          "settings": {},
+          "tunnels": [
+            {
+              "id": "legacy1",
+              "name": "旧版明文隧道",
+              "host": "legacy.example.com",
+              "port": 22,
+              "username": "bob",
+              "authMode": "PasswordAndTotp",
+              "password": "LegacyPass!",
+              "privateKeyPassphrase": "LegacyKeyPass!",
+              "totpSecret": "JBSWY3DPEHPK3PXP",
+              "totpDigits": 6,
+              "totpPeriodSeconds": 30,
+              "totpAlgorithm": "Sha1",
+              "forwardKind": "Local",
+              "localBindAddress": "127.0.0.1",
+              "localBindPort": 8080,
+              "remoteBindAddress": "127.0.0.1",
+              "remoteBindPort": 8080,
+              "targetHost": "127.0.0.1",
+              "targetPort": 80,
+              "autoConnect": false,
+              "autoReconnect": true,
+              "reconnectDelaySeconds": 5,
+              "keepAliveSeconds": 30
+            }
+          ]
+        }
+        """;
+
+    [Fact]
     public void Load_WithBrokenJson_ReturnsEmptyAndBacksUp()
     {
         Directory.CreateDirectory(_directory);
@@ -89,7 +165,9 @@ public sealed class ConfigServiceTests : IDisposable
 
         Assert.Empty(config.Tunnels);
         Assert.NotNull(service.LastError);
-        Assert.NotEmpty(Directory.GetFiles(_directory, "config.broken-*.json"));
+        var backups = Directory.GetFiles(_directory, "config.broken-*.json.dpapi");
+        Assert.NotEmpty(backups);
+        Assert.StartsWith("dpapi:", File.ReadAllText(backups[0]));
     }
 
     public void Dispose()

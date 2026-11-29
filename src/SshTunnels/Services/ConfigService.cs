@@ -61,6 +61,21 @@ public sealed class ConfigService
 
             var file = JsonSerializer.Deserialize<ConfigFile>(json, JsonOptions) ?? new ConfigFile();
             var config = ToRuntime(file);
+
+            if (HasPlaintextSecrets(file, out var plaintextFields))
+            {
+                // 不再兼容明文密钥：不读取这些值，并把磁盘上的明文替换为加密空值。
+                Log.Warn("检测到旧版明文敏感字段（" + string.Join("、", plaintextFields) + "），已按不兼容策略清除，请重新填写。");
+                if (SaveCore(config, backupPrevious: false))
+                {
+                    Log.Warn("旧版明文敏感字段已从配置文件中清除。");
+                }
+                else
+                {
+                    Log.Error("旧版明文敏感字段清理失败：" + (LastError ?? "未知错误"));
+                }
+            }
+
             Log.Info($"已加载配置：{config.Tunnels.Count} 条隧道。");
             return config;
         }
@@ -73,7 +88,9 @@ public sealed class ConfigService
         }
     }
 
-    public bool Save(AppConfig config)
+    public bool Save(AppConfig config) => SaveCore(config, backupPrevious: true);
+
+    private bool SaveCore(AppConfig config, bool backupPrevious)
     {
         try
         {
@@ -83,11 +100,21 @@ public sealed class ConfigService
             var temp = ConfigPath + ".tmp";
             File.WriteAllText(temp, json, Utf8NoBom);
 
-            if (File.Exists(ConfigPath))
+            if (backupPrevious && File.Exists(ConfigPath))
             {
                 try
                 {
-                    File.Copy(ConfigPath, ConfigPath + ".bak", overwrite: true);
+                    var previousJson = File.ReadAllText(ConfigPath, Encoding.UTF8);
+                    if (ContainsPlaintextSecrets(previousJson))
+                    {
+                        // 不把旧版明文配置复制成 .bak，避免安全加固后仍留下明文副本。
+                        TryDelete(ConfigPath + ".bak");
+                        Log.Warn("旧配置含明文敏感字段，已跳过明文备份。");
+                    }
+                    else
+                    {
+                        File.Copy(ConfigPath, ConfigPath + ".bak", overwrite: true);
+                    }
                 }
                 catch
                 {
@@ -96,6 +123,7 @@ public sealed class ConfigService
             }
 
             File.Move(temp, ConfigPath, overwrite: true);
+            ScrubLegacyPlaintextFiles();
             LastError = null;
             return true;
         }
@@ -107,16 +135,150 @@ public sealed class ConfigService
         }
     }
 
+    /// <summary>删除旧版遗留的、可能含明文敏感字段的备份文件。</summary>
+    private void ScrubLegacyPlaintextFiles()
+    {
+        try
+        {
+            var candidates = new List<string> { ConfigPath + ".bak", ConfigPath + ".tmp" };
+            try
+            {
+                candidates.AddRange(Directory.GetFiles(DataDirectory, "config.broken-*.json"));
+            }
+            catch
+            {
+                // 目录不存在或不可读时忽略。
+            }
+
+            foreach (var path in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (!File.Exists(path))
+                {
+                    continue;
+                }
+
+                string json;
+                try
+                {
+                    json = File.ReadAllText(path, Encoding.UTF8);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                // 解析失败时按含敏感信息处理；宁可删除旧备份，也不留下潜在明文。
+                if (!ContainsPlaintextSecrets(json))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    File.Delete(path);
+                    Log.Warn("已清理含明文敏感字段的旧备份：" + Path.GetFileName(path));
+                }
+                catch
+                {
+                    // 删除失败不影响正常使用。
+                }
+            }
+        }
+        catch
+        {
+            // 清理是尽力而为，不阻断配置保存。
+        }
+    }
+
+    private static bool ContainsPlaintextSecrets(string json)
+    {
+        try
+        {
+            var file = JsonSerializer.Deserialize<ConfigFile>(json, JsonOptions);
+            return HasPlaintextSecrets(file, out _);
+        }
+        catch
+        {
+            // 无法解析的旧文件可能含明文，安全优先。
+            return true;
+        }
+    }
+
+    private static bool HasPlaintextSecrets(ConfigFile? file, out List<string> fields)
+    {
+        fields = new List<string>();
+        if (file?.Tunnels is null)
+        {
+            return false;
+        }
+
+        foreach (var tunnel in file.Tunnels)
+        {
+            if (tunnel is null)
+            {
+                continue;
+            }
+
+            if (IsPlaintextSecret(tunnel.Password))
+            {
+                fields.Add("密码");
+            }
+
+            if (IsPlaintextSecret(tunnel.PrivateKeyPassphrase))
+            {
+                fields.Add("私钥口令");
+            }
+
+            if (IsPlaintextSecret(tunnel.TotpSecret))
+            {
+                fields.Add("TOTP 密钥");
+            }
+        }
+
+        // 去重，日志中只保留字段名称。
+        fields = fields.Distinct().ToList();
+        return fields.Count > 0;
+    }
+
+    private static bool IsPlaintextSecret(string? value)
+        => !string.IsNullOrEmpty(value) && !SecretProtector.IsProtected(value);
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
+            // 尽力而为。
+        }
+    }
+
     private void BackupBrokenConfig()
     {
         try
         {
-            if (File.Exists(ConfigPath))
+            if (!File.Exists(ConfigPath))
             {
-                var backup = Path.Combine(DataDirectory, $"config.broken-{DateTime.Now:yyyyMMdd-HHmmss}.json");
-                File.Copy(ConfigPath, backup, overwrite: true);
-                Log.Warn("已把损坏的配置文件备份到：" + backup);
+                return;
             }
+
+            // 损坏配置无法解析字段，只能整文件用 DPAPI 加密备份，避免留下明文副本。
+            var raw = File.ReadAllText(ConfigPath, Encoding.UTF8);
+            var encrypted = SecretProtector.Protect(raw);
+            if (string.IsNullOrEmpty(encrypted))
+            {
+                Log.Error("损坏配置无法加密，已跳过备份。");
+                return;
+            }
+
+            var backup = Path.Combine(DataDirectory, $"config.broken-{DateTime.Now:yyyyMMdd-HHmmss}.json.dpapi");
+            File.WriteAllText(backup, encrypted, Utf8NoBom);
+            Log.Warn("已把损坏的配置文件加密备份到：" + backup);
         }
         catch
         {

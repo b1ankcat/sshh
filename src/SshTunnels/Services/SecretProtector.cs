@@ -37,10 +37,11 @@ public static class SecretProtector
             return "";
         }
 
-        if (!stored.StartsWith(Prefix, StringComparison.Ordinal))
+        if (!IsProtected(stored))
         {
-            // 兼容早期明文配置。
-            return stored;
+            // 不支持早期明文配置：明文值一律拒绝读取，等待用户重新填写。
+            Log.Error("检测到不支持的明文敏感字段，已拒绝读取；请在界面中重新填写。");
+            return "";
         }
 
         try
@@ -55,4 +56,8 @@ public static class SecretProtector
             return "";
         }
     }
+
+    /// <summary>判断字段是否已经是 DPAPI 密文（以 dpapi: 开头）。</summary>
+    public static bool IsProtected(string? stored)
+        => !string.IsNullOrEmpty(stored) && stored.StartsWith(Prefix, StringComparison.Ordinal);
 }
