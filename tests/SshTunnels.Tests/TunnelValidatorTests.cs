@@ -48,14 +48,27 @@ public sealed class TunnelValidatorTests
     [InlineData("0.0.0.0")]
     [InlineData("::")]
     [InlineData("[::]")]
-    public void WildcardLocalBindAddress_IsRejected(string address)
+    [InlineData("*")]
+    public void WildcardLocalBindAddress_IsAcceptedForLocalForward(string address)
     {
         var config = CreateValid();
         config.ForwardKind = ForwardKind.Local;
         config.LocalBindAddress = address;
 
-        Assert.False(TunnelValidator.TryValidate(config, out var error));
-        Assert.Contains("监听地址", error);
+        Assert.True(TunnelValidator.TryValidate(config, out var error), error);
+    }
+
+    [Theory]
+    [InlineData("0.0.0.0")]
+    [InlineData("::")]
+    [InlineData("*")]
+    public void WildcardLocalBindAddress_IsAcceptedForDynamicForward(string address)
+    {
+        var config = CreateValid();
+        config.ForwardKind = ForwardKind.Dynamic;
+        config.LocalBindAddress = address;
+
+        Assert.True(TunnelValidator.TryValidate(config, out var error), error);
     }
 
     [Fact]

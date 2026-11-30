@@ -224,6 +224,7 @@ public sealed class TunnelRuntime : IDisposable
 
                 SshClient? client = null;
                 ForwardedPort? port = null;
+                WildcardForwardRelay? relay = null;
 
                 try
                 {
@@ -249,6 +250,7 @@ public sealed class TunnelRuntime : IDisposable
                     port = CreateForwardedPort();
                     client.AddForwardedPort(port);
                     port.Start();
+                    relay = StartWildcardRelay(port);
 
                     lock (_sync)
                     {
@@ -321,6 +323,7 @@ public sealed class TunnelRuntime : IDisposable
                         }
                     }
 
+                    relay?.Dispose();
                     StopForward(client, port);
                     try { client?.Disconnect(); } catch { }
                     try { client?.Dispose(); } catch { }
@@ -645,26 +648,93 @@ public sealed class TunnelRuntime : IDisposable
     {
         return Config.ForwardKind switch
         {
-            ForwardKind.Local => new ForwardedPortLocal(
-                ResolveAddress(Config.LocalBindAddress, allowAny: false, "本地监听地址").ToString(),
-                (uint)Config.LocalBindPort,
-                Config.TargetHost,
-                (uint)Config.TargetPort),
+            ForwardKind.Local => CreateLocalForwardedPort(),
             ForwardKind.Remote => new ForwardedPortRemote(
                 ResolveAddress(Config.RemoteBindAddress, allowAny: true, "远程绑定地址"),
                 (uint)Config.RemoteBindPort,
                 ResolveAddress(Config.TargetHost, allowAny: false, "目标地址"),
                 (uint)Config.TargetPort),
-            ForwardKind.Dynamic => new ForwardedPortDynamic(
-                ResolveAddress(Config.LocalBindAddress, allowAny: false, "本地监听地址").ToString(),
-                (uint)Config.LocalBindPort),
+            ForwardKind.Dynamic => CreateDynamicForwardedPort(),
             _ => throw new TunnelSetupException("未知的端口转发类型。"),
         };
     }
 
+    private ForwardedPortLocal CreateLocalForwardedPort()
+    {
+        var (host, port) = ResolveLocalBind();
+        return new ForwardedPortLocal(host, port, Config.TargetHost, (uint)Config.TargetPort);
+    }
+
+    private ForwardedPortDynamic CreateDynamicForwardedPort()
+    {
+        var (host, port) = ResolveLocalBind();
+        return new ForwardedPortDynamic(host, port);
+    }
+
     /// <summary>
-    /// SSH.NET 的字符串绑定地址构造函数内部调用 Dns.GetHostAddresses，.NET 10 会拒绝
+    /// 解析本地监听地址（本地转发 / 动态转发）。
+    /// 通配地址（<c>0.0.0.0</c> / <c>::</c> / <c>*</c>）不能直接交给 SSH.NET：它在启动时对绑定地址调用
+    /// Dns.GetHostAddresses，而 .NET 拒绝对通配地址做名字解析。这类地址改为让 SSH.NET 监听
+    /// 127.0.0.1 的临时端口（端口 0），再由 <see cref="WildcardForwardRelay"/> 在所有网卡上监听用户端口。
+    /// </summary>
+    private (string Host, uint Port) ResolveLocalBind()
+    {
+        if (BindAddress.TryParseWildcard(Config.LocalBindAddress, out _))
+        {
+            return (IPAddress.Loopback.ToString(), 0);
+        }
+
+        return (
+            ResolveAddress(Config.LocalBindAddress, allowAny: false, "本地监听地址").ToString(),
+            (uint)Config.LocalBindPort);
+    }
+
+    /// <summary>通配监听时启动中继；普通监听返回 <see langword="null"/>，由 SSH.NET 自己监听。</summary>
+    private WildcardForwardRelay? StartWildcardRelay(ForwardedPort port)
+    {
+        if (Config.ForwardKind == ForwardKind.Remote
+            || !BindAddress.TryParseWildcard(Config.LocalBindAddress, out var wildcard))
+        {
+            return null;
+        }
+
+        var upstreamPort = port switch
+        {
+            ForwardedPortLocal local => (int)local.BoundPort,
+            ForwardedPortDynamic socks => (int)socks.BoundPort,
+            _ => 0,
+        };
+
+        if (upstreamPort is <= 0 or > 65535)
+        {
+            throw new TunnelSetupException("SSH.NET 没有返回本地转发端口，无法在通配地址上监听。");
+        }
+
+        var relay = new WildcardForwardRelay(
+            wildcard,
+            Config.LocalBindPort,
+            new IPEndPoint(IPAddress.Loopback, upstreamPort));
+
+        try
+        {
+            relay.Start();
+        }
+        catch (SocketException ex)
+        {
+            relay.Dispose();
+            throw new TunnelSetupException(
+                $"无法在 {Config.LocalBindAddress}:{Config.LocalBindPort} 上监听：{ex.Message}",
+                ex);
+        }
+
+        Log.Info($"[{Config.Name}] 已在 {Config.LocalBindAddress}:{Config.LocalBindPort} 监听所有网卡（内部转发到 127.0.0.1:{upstreamPort}）。");
+        return relay;
+    }
+
+    /// <summary>
+    /// SSH.NET 的字符串绑定地址构造函数内部调用 Dns.GetHostAddresses，.NET 会拒绝
     /// 0.0.0.0/:: 这类通配地址；这里先解析成 IPAddress，远程转发可保留 Any，本地监听则给出明确提示。
+    /// （本地转发的通配地址由 <see cref="ResolveLocalBind"/> + <see cref="WildcardForwardRelay"/> 处理。）
     /// </summary>
     private static IPAddress ResolveAddress(string value, bool allowAny, string fieldLabel)
     {
@@ -700,8 +770,7 @@ public sealed class TunnelRuntime : IDisposable
 
         if (!allowAny && (address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any)))
         {
-            throw new TunnelSetupException(
-                $"{fieldLabel}不能使用 0.0.0.0 或 ::（SSH.NET 本地监听不支持通配地址），请填写 127.0.0.1 或具体网卡地址。");
+            throw new TunnelSetupException($"{fieldLabel}不能使用 0.0.0.0 或 ::，请填写具体地址。");
         }
 
         return address;

@@ -82,12 +82,6 @@ public static class TunnelValidator
                     return false;
                 }
 
-                if (IsWildcardAddress(config.LocalBindAddress))
-                {
-                    error = "本地监听地址不能使用 0.0.0.0 或 ::，请填写 127.0.0.1 或具体网卡地址。";
-                    return false;
-                }
-
                 if (string.IsNullOrWhiteSpace(config.TargetHost))
                 {
                     error = "请填写转发目标地址。";
@@ -154,12 +148,6 @@ public static class TunnelValidator
                     return false;
                 }
 
-                if (IsWildcardAddress(config.LocalBindAddress))
-                {
-                    error = "SOCKS5 监听地址不能使用 0.0.0.0 或 ::，请填写 127.0.0.1 或具体网卡地址。";
-                    return false;
-                }
-
                 break;
         }
 
@@ -178,18 +166,7 @@ public static class TunnelValidator
         return true;
     }
 
-    private static bool IsWildcardAddress(string host)
-    {
-        var text = host.Trim();
-        if (text.StartsWith('[') && text.EndsWith(']'))
-        {
-            text = text[1..^1];
-        }
-
-        return text is "0.0.0.0" or "::" or "*"
-            || (IPAddress.TryParse(text, out var address)
-                && (address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any)));
-    }
+    private static bool IsWildcardAddress(string host) => BindAddress.TryParseWildcard(host, out _);
 
     private static bool IsValidPort(int port) => port is >= 1 and <= 65535;
 }
